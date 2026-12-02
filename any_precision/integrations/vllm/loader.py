@@ -22,7 +22,6 @@ class AnyPrecisionModelLoader(DefaultModelLoader):
     def load_weights(self, model, model_config):
         options = self.anyprecision_options
         cache = Path(options['cache_path'])
-        precision = int(options.get('precision', 8))
         source_names = set()
         for name, layer in model.named_modules():
             if isinstance(getattr(layer, 'quant_method', None), AnyPrecisionLinearMethod):
@@ -55,13 +54,13 @@ class AnyPrecisionModelLoader(DefaultModelLoader):
                 layer_cache[index] = indices, books
             indices, books = layer_cache[index]
             packed = torch.cat([pack_indices(torch.as_tensor(indices[projection][:, 0, :]),
-                                             max(method.precisions))
+                                             method.parent_bits)
                                 for projection in projections], dim=1)
-            codebooks = {bits: torch.cat([torch.as_tensor(books[bits][projection][:, 0, :])
+            codebooks = {bits: torch.cat([torch.as_tensor(books[bits][projection]).squeeze(1)
                                          for projection in projections], dim=0)
                          for bits in method.precisions}
             method.load_compressed(layer, packed, codebooks)
-            method.set_precision(layer, precision)
+            method.set_precision(layer, int(options.get('precision', max(method.precisions))))
             compressed_names.update(f'{name}.{suffix}' for suffix in ('qweight', *(f'lut{bits}' for bits in method.precisions)))
         if not compressed_names:
             raise RuntimeError('No AnyPrecision layers were installed.')

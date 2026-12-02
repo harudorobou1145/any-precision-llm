@@ -31,6 +31,22 @@ class TrainableTests(unittest.TestCase):
             self.assertTrue(torch.equal(layer.indices.long() >> (8 - bits), expected))
         self.assertEqual(trainable.reassign_bf16_indices(layer, target), 0)
 
+    def test_bf16_hierarchical_reassignment_preserves_w2(self):
+        books = {bits: torch.arange(2 ** bits).float()[None, :] / (2 ** bits - 1)
+                 for bits in range(2, 9)}
+        layer = trainable.TrainableAnyPrecisionLinear(torch.tensor([[128, 64, 0, 192]]), books)
+        target = torch.tensor([[0.99, 0.99, 0.99, 0.0]])
+        expected = layer.indices.long() >> 6
+        w2_weight = layer.codebook(2).gather(1, expected)
+        self.assertGreater(trainable.reassign_bf16_indices(layer, target, preserve_w2=True), 0)
+        self.assertTrue(torch.equal(layer.indices.long() >> 6, expected))
+        self.assertTrue(torch.equal(layer.codebook(2).gather(1, layer.indices.long() >> 6), w2_weight))
+        for bits in range(3, 9):
+            left = expected * 2
+            expected = left + ((books[bits].gather(1, left + 1) - target).square() <
+                               (books[bits].gather(1, left) - target).square()).long()
+            self.assertTrue(torch.equal(layer.indices.long() >> (8 - bits), expected))
+
     def test_full_projection_install_and_reload(self):
         def build():
             model = torch.nn.Module()

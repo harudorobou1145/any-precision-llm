@@ -1,6 +1,7 @@
 import re
 
 import torch
+from any_precision.trainable import apply_codebook_delta
 
 from .quantization import AnyPrecisionLinearMethod
 from .packed import pack_indices
@@ -52,9 +53,10 @@ def update_from_actor(model, weights):
                     sources[key] = candidates[0]
                 base = sources[f'base_lut{bits}']
                 delta = sources['delta']
-                if delta.ndim != 2 or base.shape != (delta.shape[0], 2 ** bits):
+                if (delta.ndim != 2 or base.ndim not in (2, 3)
+                        or base.shape[0] != delta.shape[0] or base.shape[-1] != 2 ** bits):
                     raise ValueError(f'Invalid shared codebook shape for {suffix}')
-                pieces.append(base.float() + delta.float().reshape(delta.shape[0], 2 ** bits, -1).mean(-1))
+                pieces.append(apply_codebook_delta(base, delta, bits))
             book = torch.cat(pieces, dim=0)
             if book.shape != getattr(layer, f'lut{bits}').shape or not torch.isfinite(book).all():
                 raise ValueError(f'Invalid rollout codebook for {name} at {bits} bits')
@@ -68,7 +70,7 @@ def update_from_actor(model, weights):
             indices = candidates[0]
             if indices.ndim != 2 or indices.dtype != torch.uint8:
                 raise ValueError(f'Invalid actor indices for {suffix}')
-            index_pieces.append(pack_indices(indices, max(layer.quant_method.precisions)))
+            index_pieces.append(pack_indices(indices, layer.quant_method.parent_bits))
         packed = torch.cat(index_pieces, dim=1)
         if packed.shape != layer.qweight.shape:
             raise ValueError(f'Invalid rollout index shape for {name}')

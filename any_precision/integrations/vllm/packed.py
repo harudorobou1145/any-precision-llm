@@ -1,5 +1,6 @@
 import numpy as np
 import torch
+from any_precision.trainable import gather_codebook
 
 
 def pack_indices(indices, parent_bits=8):
@@ -27,7 +28,9 @@ def pack_indices(indices, parent_bits=8):
 def decode_weight(qweight, codebook, bits, dtype):
     if not 2 <= bits <= qweight.shape[0]:
         raise ValueError('Unsupported precision.')
-    if codebook.shape != (qweight.shape[1], 2 ** bits):
+    if (codebook.ndim not in (2, 3) or codebook.shape[0] != qweight.shape[1]
+            or codebook.shape[-1] != 2 ** bits
+            or (codebook.ndim == 3 and qweight.shape[2] * 32 % codebook.shape[1])):
         raise ValueError('Codebook shape does not match the selected precision.')
     byte_count = qweight.shape[2] * 4
     positions = torch.arange(byte_count, device=qweight.device)
@@ -42,7 +45,7 @@ def decode_weight(qweight, codebook, bits, dtype):
     for plane in range(bits):
         values = qweight[plane].contiguous().view(torch.uint8)[:, mapped]
         indices.mul_(2).add_((values.unsqueeze(-1).long() >> shifts) & 1)
-    return codebook.gather(1, indices.flatten(1)).to(dtype).contiguous()
+    return gather_codebook(codebook, indices.flatten(1)).to(dtype).contiguous()
 
 
 def compressed_linear(inputs, qweight, codebook, bits, bias=None):
